@@ -30,7 +30,7 @@ static void otpBegin(BaseChatMesh& mesh, FILESYSTEM& internal_fs, const uint8_t*
 #endif
   if (otp_store == NULL) {
     otp_store = new OtpFsPadStore(internal_fs, self_pub);
-    Serial.println("OTP: pads in internal flash, load with 'otp load <from8>to<to8> <chars>'");
+    Serial.println("OTP: pads in internal flash, load them with tools/otp/otp_load.py");
   }
   otp_store->begin();
   otp_codec = new OtpCodec(*otp_store);
@@ -74,25 +74,35 @@ static void otpCommand(const char* args, const ContactInfo* recipient, const uin
     }
     return;
   }
-  if (memcmp(args, "load ", 5) == 0) {   // otp load <from8>to<to8> <chars>
+  if (memcmp(args, "load ", 5) == 0) {
+    // otp load <from8>to<to8> <offset> <chars> <crc16 hex>
+    // Appends only if <offset> equals the pad's current length and the CRC matches, so a line
+    // damaged or lost on the serial link can never leave a pad that differs from the peer's.
     char name[19];
-    const char* data = &args[5];
+    const char* p = &args[5];
     int n = 0;
-    while (*data && *data != ' ' && n < 18) name[n++] = *data++;
+    while (*p && *p != ' ' && n < 18) name[n++] = *p++;
     name[n] = 0;
-    while (*data == ' ') data++;
     if (!otp_store->isValidPadName(name)) {
       Serial.println("   ERROR: name must be <from8>to<to8> (lowercase hex), one side this node");
       return;
     }
-    int len = strlen(data);
-    for (int i = 0; i < len; i++) {
-      if (otp::alphabetIndex(data[i]) < 0) { Serial.println("   ERROR: pad may only contain base64 chars"); return; }
-    }
-    if (len > 0 && otp_store->appendPad(name, data, len)) {
-      Serial.printf("   %s pad now loaded +%d\n", name, len);
+    uint32_t have = otp_store->padLengthByName(name);
+    char* end;
+    unsigned long offset = strtoul(p, &end, 10);
+    p = end;
+    while (*p == ' ') p++;
+    const char* data = p;
+    int len = 0;
+    while (data[len] && data[len] != ' ') len++;
+    unsigned long crc = strtoul(&data[len], &end, 16);
+    bool ok = end != &data[len] && *end == 0 && len > 0 && offset == have
+              && otp::crc16(data, len, "", 0) == crc;
+    for (int i = 0; ok && i < len; i++) ok = otp::alphabetIndex(data[i]) >= 0;
+    if (ok && otp_store->appendPad(name, data, len)) {
+      Serial.printf("   %s pad now loaded, length %lu\n", name, (unsigned long)(have + len));
     } else {
-      Serial.println("   ERROR: write failed");
+      Serial.printf("   ERROR: %s rejected, length %lu\n", name, (unsigned long)have);
     }
     return;
   }
@@ -119,7 +129,7 @@ static void otpCommand(const char* args, const ContactInfo* recipient, const uin
   } else {
     Serial.println("   otp                 status for current recipient");
     Serial.println("   otp new <from8>to<to8>       create an empty pad (fails if it exists)");
-    Serial.println("   otp load <from8>to<to8> <s>  append base64 chars to it (internal flash)");
+    Serial.println("   otp load <from8>to<to8> <offset> <s> <crc>  append to it (use tools/otp/otp_load.py)");
     Serial.println("   otp wipe            delete pads + state for current recipient");
     Serial.println("   (never re-load a pad that was already used)");
   }

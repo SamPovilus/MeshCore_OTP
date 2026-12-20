@@ -25,6 +25,7 @@ class OtpFsPadStore : public OtpPadStore {
   void makePadPath(char* dest, const uint8_t* from_key, const uint8_t* to_key);
   void makeStatePath(char* dest, const uint8_t* peer_key, const char* suffix);
   void padPath(char* dest, const uint8_t* peer_key, bool tx);
+  uint32_t trimmedLength(const char* path);
 
 public:
   OtpFsPadStore(FILESYSTEM& fs, const uint8_t* self_pub_key, const char* dir = "/otp");
@@ -34,8 +35,9 @@ public:
   // helpers for loading pads over a serial console (boards without an SD card).
   // 'name' is "<from8>to<to8>" (lowercase hex); exactly one side must be this node.
   bool isValidPadName(const char* name) const;
-  bool createPad(const char* name);   // false if it already exists (never extend a used pad)
+  bool createPad(const char* name);   // false if it already exists with content (never extend a pad)
   bool appendPad(const char* name, const char* data, int len);
+  uint32_t padLengthByName(const char* name);   // 0 if missing or invalid name
   // delete both pads and the state for a peer
   void removePeer(const uint8_t* peer_key);
 

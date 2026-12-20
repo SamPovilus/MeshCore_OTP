@@ -89,7 +89,9 @@ bool OtpFsPadStore::createPad(const char* name) {
   if (!isValidPadName(name)) return false;
   char path[64];
   sprintf(path, "%s/%s.txt", _dir, name);
-  if (_fs->exists(path)) return false;
+  // an existing pad is never touched, unless it is still empty (no pad material, so no reuse risk;
+  // lets a loader retry 'otp new' after its reply was lost)
+  if (_fs->exists(path)) return trimmedLength(path) == 0;
   File f = openWrite(_fs, path);
   if (!f) return false;
   f.close();
@@ -115,9 +117,20 @@ void OtpFsPadStore::removePeer(const uint8_t* peer_key) {
   makeStatePath(path, peer_key, ".st.tmp"); if (_fs->exists(path)) _fs->remove(path);
 }
 
+uint32_t OtpFsPadStore::padLengthByName(const char* name) {
+  if (!isValidPadName(name)) return 0;
+  char path[64];
+  sprintf(path, "%s/%s.txt", _dir, name);
+  return trimmedLength(path);
+}
+
 uint32_t OtpFsPadStore::padLength(const uint8_t* pub_key, bool tx) {
   char path[64];
   padPath(path, pub_key, tx);
+  return trimmedLength(path);
+}
+
+uint32_t OtpFsPadStore::trimmedLength(const char* path) {
   if (!_fs->exists(path)) return 0;
   File f = openRead(_fs, path);
   if (!f) return 0;

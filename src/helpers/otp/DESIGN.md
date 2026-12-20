@@ -133,7 +133,10 @@ pad exhausted, replay).
 * **SD card (T-Deck / T-Deck Plus, chosen for v1).** Copy the `otp` folder from `otp_gen.py` onto
   both cards. The SD card shares the radio's SPI bus (SD CS = GPIO 39).
 * **Internal flash (boards without SD).** Use the serial commands `otp new <name>` (refuses if
-  the pad already exists) and `otp load <name> <chars>`, driven by `tools/otp/otp_load.py`.
+  the pad already exists) and `otp load <name> <offset> <chars> <crc16>`, driven by
+  `tools/otp/otp_load.py`. A chunk is appended only if the offset equals the pad's current length
+  and the CRC matches, so a line damaged on the serial link is rejected and resent, never stored.
+  (Tested on a T-Deck: the ESP32-S3's USB serial does drop characters under load.)
 * **Why not UF2?** UF2 is drag-and-drop *firmware* flashing for nRF52/RP2040. The ESP32-S3 in
   the T-Deck is flashed with esptool and has no UF2 bootloader. Even on nRF52, a UF2 writes raw
   flash: pads would need their own reserved flash region outside the filesystem (or the UF2 would
