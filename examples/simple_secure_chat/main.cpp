@@ -39,6 +39,9 @@
 #ifndef MAX_CONTACTS
   #define MAX_CONTACTS         100
 #endif
+#ifndef CHAT_PATH_HASH_SIZE
+  #define CHAT_PATH_HASH_SIZE  1   // bytes per hop in flood paths (1..3)
+#endif
 
 #include <helpers/BaseChatMesh.h>
 #ifdef WITH_OTP
@@ -278,6 +281,13 @@ protected:
          ( (pkt_airtime_millis*DIRECT_SEND_PERHOP_FACTOR + DIRECT_SEND_PERHOP_EXTRA_MILLIS) * (path_hash_count + 1));
   }
 
+  void sendFloodScoped(const ContactInfo& recipient, mesh::Packet* pkt, uint32_t delay_millis=0) override {
+    sendFlood(pkt, delay_millis, CHAT_PATH_HASH_SIZE);
+  }
+  void sendFloodScoped(const mesh::GroupChannel& channel, mesh::Packet* pkt, uint32_t delay_millis=0) override {
+    sendFlood(pkt, delay_millis, CHAT_PATH_HASH_SIZE);
+  }
+
   void onSendTimeout() override {
     Serial.println("   ERROR: timed out, no ACK.");
   }
@@ -378,7 +388,7 @@ public:
   void sendSelfAdvert(int delay_millis) {
     auto pkt = createSelfAdvert(_prefs.node_name, _prefs.node_lat, _prefs.node_lon);
     if (pkt) {
-      sendFlood(pkt, delay_millis);
+      sendFlood(pkt, delay_millis, CHAT_PATH_HASH_SIZE);
     }
   }
 
@@ -424,7 +434,7 @@ public:
       int len = strlen((char *) &temp[5]);
       auto pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, _public->channel, temp, 5 + len);
       if (pkt) {
-        sendFlood(pkt);
+        sendFlood(pkt, (uint32_t)0, CHAT_PATH_HASH_SIZE);
         Serial.println("   Sent.");
       } else {
         Serial.println("   ERROR: unable to send");
@@ -608,6 +618,10 @@ void setup() {
 
   radio_driver.setParams(the_mesh.getFreqPref(), LORA_BW, LORA_SF, LORA_CR);
   radio_driver.setTxPower(the_mesh.getTxPowerPref());
+#ifdef WITH_OTP
+  Serial.printf("RADIO: %.3f MHz, BW %.1f kHz, SF%d, CR%d, %d dBm, %d-byte path hash\n",
+                the_mesh.getFreqPref(), (float)LORA_BW, LORA_SF, LORA_CR, the_mesh.getTxPowerPref(), CHAT_PATH_HASH_SIZE);
+#endif
 
   the_mesh.showWelcome();
 

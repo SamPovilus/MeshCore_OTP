@@ -202,6 +202,6 @@ bool OtpFsPadStore::saveState(const uint8_t* pub_key, const OtpPeerState& st) {
   f.close();
   if (!ok) return false;
 
-  _fs->remove(path);
+  if (_fs->exists(path)) _fs->remove(path);   // (ESP32 logs an error if asked to remove a missing file)
   return _fs->rename(tmp_path, path);
 }

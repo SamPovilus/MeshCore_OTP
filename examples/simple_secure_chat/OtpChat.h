@@ -14,6 +14,7 @@
 
 static OtpFsPadStore* otp_store = NULL;
 static OtpCodec* otp_codec = NULL;
+static BaseChatMesh* otp_mesh = NULL;
 
 static void otpBegin(BaseChatMesh& mesh, FILESYSTEM& internal_fs, const uint8_t* self_pub) {
 #if defined(ESP32) && defined(P_SD_CS)
@@ -35,6 +36,7 @@ static void otpBegin(BaseChatMesh& mesh, FILESYSTEM& internal_fs, const uint8_t*
   otp_store->begin();
   otp_codec = new OtpCodec(*otp_store);
   mesh.setTextCodec(otp_codec);
+  otp_mesh = &mesh;
 }
 
 static const char* otpStatusText(OtpCodec::Status s) {
@@ -63,6 +65,29 @@ static void otpPrintPadName(const uint8_t* from, const uint8_t* to) {
 // 'args' is the text after "otp"
 static void otpCommand(const char* args, const ContactInfo* recipient, const uint8_t* self_pub) {
   while (*args == ' ') args++;
+  if (memcmp(args, "contact ", 8) == 0) {   // otp contact <64-hex pubkey> <name>
+    // test helper: add a contact from its public key without waiting for its advert
+    // (not saved: it lasts until reboot, or until a real advert replaces it)
+    ContactInfo c;
+    memset(&c, 0, sizeof(c));
+    const char* hex = &args[8];
+    char key_hex[PUB_KEY_SIZE * 2 + 1];
+    int n = 0;
+    while (*hex && *hex != ' ' && n < PUB_KEY_SIZE * 2) key_hex[n++] = *hex++;
+    key_hex[n] = 0;
+    while (*hex == ' ') hex++;
+    if (n != PUB_KEY_SIZE * 2 || !mesh::Utils::fromHex(c.id.pub_key, PUB_KEY_SIZE, key_hex) || *hex == 0) {
+      Serial.println("   ERROR: usage: otp contact <64-hex pubkey> <name>");
+    } else if (otp_mesh->lookupContactByPubKey(c.id.pub_key, PUB_KEY_SIZE)) {
+      Serial.println("   already a contact");
+    } else {
+      StrHelper::strncpy(c.name, hex, sizeof(c.name));
+      c.type = ADV_TYPE_CHAT;
+      c.out_path_len = OUT_PATH_UNKNOWN;
+      Serial.println(otp_mesh->addContact(c) ? "   contact added (until reboot)" : "   ERROR: contacts full");
+    }
+    return;
+  }
   if (memcmp(args, "new ", 4) == 0) {   // otp new <from8>to<to8>
     const char* name = &args[4];
     if (!otp_store->isValidPadName(name)) {
@@ -131,6 +156,7 @@ static void otpCommand(const char* args, const ContactInfo* recipient, const uin
     Serial.println("   otp new <from8>to<to8>       create an empty pad (fails if it exists)");
     Serial.println("   otp load <from8>to<to8> <offset> <s> <crc>  append to it (use tools/otp/otp_load.py)");
     Serial.println("   otp wipe            delete pads + state for current recipient");
+    Serial.println("   otp contact <pubkey hex> <name>   add a contact without its advert (test helper)");
     Serial.println("   (never re-load a pad that was already used)");
   }
 }
