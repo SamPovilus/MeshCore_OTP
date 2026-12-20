@@ -74,13 +74,13 @@ send HelloBob
 
 On Bob's side this shows up as `[otp] HelloBob`.
 
-### 4b. Load: boards without an SD card (internal flash, e.g. Heltec V3)
+### 4b. Load: boards without an SD card (internal flash, e.g. Heltec V4)
 
-Flash `Heltec_v3_otp_chat`, plug each node into the **offline** computer in turn and run:
+Flash `heltec_v4_otp_chat`, plug each node into the **offline** computer in turn and run:
 
 ```sh
 pip install pyserial      # do this before going offline, or use a distro package
-python3 otp_load.py --port /dev/ttyUSB0 ./otp
+python3 otp_load.py --port /dev/ttyACM0 ./otp
 ```
 
 The script reads the node's key, picks the two pads that involve it, and loads them. It refuses

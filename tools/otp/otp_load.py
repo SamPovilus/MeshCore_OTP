@@ -4,7 +4,7 @@
     otp_load.py --port /dev/ttyUSB0 otp_out/otp
 
 Reads the node's public key, then loads every <from8>to<to8>.txt in the folder where one side is
-this node. The node must run the OTP chat terminal firmware (e.g. env Heltec_v3_otp_chat).
+this node. The node must run the OTP chat terminal firmware (e.g. env heltec_v4_otp_chat).
 A pad that already exists on the node is never touched; 'otp wipe' it first if you really mean to.
 Needs pyserial (pip install pyserial). Works offline.
 """
