@@ -41,6 +41,9 @@
 #endif
 
 #include <helpers/BaseChatMesh.h>
+#ifdef WITH_OTP
+  #include "OtpChat.h"
+#endif
 
 #define SEND_TIMEOUT_BASE_MILLIS          500
 #define FLOOD_SEND_TIMEOUT_FACTOR         16.0f
@@ -342,6 +345,9 @@ public:
 
     loadContacts();
     _public = addChannel("Public", PUBLIC_GROUP_PSK); // pre-configure Andy's public channel
+  #ifdef WITH_OTP
+    otpBegin(*this, fs);
+  #endif
   }
 
   void savePrefs() {
@@ -396,6 +402,9 @@ public:
         int result = sendMessage(*curr_recipient, getRTCClock()->getCurrentTime(), 0, text, expected_ack_crc, est_timeout);
         if (result == MSG_SEND_FAILED) {
           Serial.println("   ERROR: unable to send.");
+        #ifdef WITH_OTP
+          if (otpStatusText(otp_codec->lastStatus())) Serial.printf("   %s\n", otpStatusText(otp_codec->lastStatus()));
+        #endif
         } else {
           last_msg_sent = _ms->getMillis();
           Serial.printf("   (message sent - %s)\n", result == MSG_SEND_SENT_FLOOD ? "FLOOD" : "DIRECT");
@@ -507,6 +516,10 @@ public:
       }
     } else if (memcmp(command, "ver", 3) == 0) {
       Serial.println(FIRMWARE_VER_TEXT);
+#ifdef WITH_OTP
+    } else if (memcmp(command, "otp", 3) == 0) {
+      otpCommand(&command[3], curr_recipient, self_id.pub_key);
+#endif
     } else if (memcmp(command, "help", 4) == 0) {
       Serial.println("Commands:");
       Serial.println("   set {name|lat|lon|freq|tx|af} {value}");
