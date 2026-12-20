@@ -4,6 +4,7 @@
 #include <Mesh.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/TextMessageCodec.h>
 
 #define MAX_TEXT_LEN    (10*CIPHER_BLOCK_SIZE)  // must be LESS than (MAX_PACKET_PAYLOAD - 4 - CIPHER_MAC_SIZE - 1)
 
@@ -71,6 +72,7 @@ class BaseChatMesh : public mesh::Mesh {
   int num_channels;  // only for addChannel()
 #endif
   mesh::Packet* _pendingLoopback;
+  TextMessageCodec* _text_codec;
   uint8_t temp_buf[MAX_TRANS_UNIT];
   ConnectionInfo connections[MAX_CONNECTIONS];
 
@@ -89,6 +91,7 @@ protected:
   #endif
     txt_send_timeout = 0;
     _pendingLoopback = NULL;
+    _text_codec = NULL;
     memset(connections, 0, sizeof(connections));
   }
 
@@ -181,6 +184,8 @@ public:
   bool getChannel(int idx, ChannelDetails& dest);
   bool setChannel(int idx, const ChannelDetails& src);
   int findChannelIdx(const mesh::GroupChannel& ch);
+
+  void setTextCodec(TextMessageCodec* codec) { _text_codec = codec; }
 
   virtual void savePrefs() { }
   virtual void enterCLIRescue() { }

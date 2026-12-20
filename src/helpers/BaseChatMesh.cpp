@@ -253,7 +253,12 @@ void BaseChatMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int sender
       MESH_DEBUG_PRINTLN("onPeerDataRecv: invalid text payload!");
     } else if (flags == TXT_TYPE_PLAIN) {
       from.lastmod = getRTCClock()->getCurrentTime(); // update last heard time
-      onMessageRecv(from, packet, sender_timestamp, (const char *) &data[5]);  // let UI know
+      const char* text = (const char *) &data[5];
+      char decoded[MAX_TEXT_LEN + 32];
+      if (_text_codec && _text_codec->decodeIncoming(from.id.pub_key, sender_timestamp, text, decoded, sizeof(decoded)) == TextMessageCodec::CODEC_DONE) {
+        text = decoded;
+      }
+      onMessageRecv(from, packet, sender_timestamp, text);  // let UI know
 
       int text_len = strlen((char *)&data[5]);
       uint8_t ack_hash[6];    // calc truncated hash of the message timestamp + text + sender pub_key, to prove to sender that we got it
@@ -488,6 +493,12 @@ mesh::Packet* BaseChatMesh::composeMsgPacket(const ContactInfo& recipient, uint3
 }
 
 int  BaseChatMesh::sendMessage(const ContactInfo& recipient, uint32_t timestamp, uint8_t attempt, const char* text, uint32_t& expected_ack, uint32_t& est_timeout) {
+  char encoded[MAX_TEXT_LEN + 1];
+  if (_text_codec) {
+    int rc = _text_codec->encodeOutgoing(recipient.id.pub_key, timestamp, text, encoded, sizeof(encoded));
+    if (rc == TextMessageCodec::CODEC_REJECT) return MSG_SEND_FAILED;
+    if (rc == TextMessageCodec::CODEC_DONE) text = encoded;
+  }
   mesh::Packet* pkt = composeMsgPacket(recipient, timestamp, attempt, text, expected_ack);
   if (pkt == NULL) return MSG_SEND_FAILED;
 
