@@ -346,7 +346,7 @@ public:
     loadContacts();
     _public = addChannel("Public", PUBLIC_GROUP_PSK); // pre-configure Andy's public channel
   #ifdef WITH_OTP
-    otpBegin(*this, fs);
+    otpBegin(*this, fs, self_id.pub_key);
   #endif
   }
 

@@ -29,10 +29,50 @@ void OtpFsPadStore::begin() {
   if (!_fs->exists(_dir)) _fs->mkdir(_dir);
 }
 
-void OtpFsPadStore::makePath(char* dest, const uint8_t* pub_key, const char* suffix) {
+OtpFsPadStore::OtpFsPadStore(FILESYSTEM& fs, const uint8_t* self_pub_key, const char* dir)
+  : _fs(&fs), _dir(dir) {
+  memcpy(_self_key, self_pub_key, OTP_NAME_KEY_BYTES);
+}
+
+static int putKey(char* dest, const uint8_t* key) {
+  int n = 0;
+  for (int i = 0; i < OTP_NAME_KEY_BYTES; i++) n += sprintf(&dest[n], "%02x", key[i]);
+  return n;
+}
+
+void OtpFsPadStore::makePadPath(char* dest, const uint8_t* from_key, const uint8_t* to_key) {
   int n = sprintf(dest, "%s/", _dir);
-  for (int i = 0; i < _key_bytes; i++) n += sprintf(&dest[n], "%02x", pub_key[i]);
+  n += putKey(&dest[n], from_key);
+  n += sprintf(&dest[n], "to");
+  n += putKey(&dest[n], to_key);
+  strcpy(&dest[n], ".txt");
+}
+
+void OtpFsPadStore::padPath(char* dest, const uint8_t* peer_key, bool tx) {
+  if (tx) makePadPath(dest, _self_key, peer_key);
+  else    makePadPath(dest, peer_key, _self_key);
+}
+
+void OtpFsPadStore::makeStatePath(char* dest, const uint8_t* peer_key, const char* suffix) {
+  int n = sprintf(dest, "%s/", _dir);
+  n += putKey(&dest[n], _self_key);
+  dest[n++] = '_';
+  n += putKey(&dest[n], peer_key);
   strcpy(&dest[n], suffix);
+}
+
+bool OtpFsPadStore::isValidPadName(const char* name) const {
+  // "<8 hex>to<8 hex>", with this node on one side
+  if (strlen(name) != 18 || name[8] != 't' || name[9] != 'o') return false;
+  for (int i = 0; i < 18; i++) {
+    if (i == 8 || i == 9) continue;
+    char c = name[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  char self_hex[9];
+  putKey(self_hex, _self_key);
+  bool from_self = memcmp(name, self_hex, 8) == 0, to_self = memcmp(&name[10], self_hex, 8) == 0;
+  return from_self != to_self;
 }
 
 static File openAppend(FILESYSTEM* fs, const char* path) {
@@ -45,9 +85,21 @@ static File openAppend(FILESYSTEM* fs, const char* path) {
 #endif
 }
 
-bool OtpFsPadStore::appendPad(const uint8_t* pub_key, bool tx, const char* data, int len) {
-  char path[96];
-  makePath(path, pub_key, tx ? ".tx.txt" : ".rx.txt");
+bool OtpFsPadStore::createPad(const char* name) {
+  if (!isValidPadName(name)) return false;
+  char path[64];
+  sprintf(path, "%s/%s.txt", _dir, name);
+  if (_fs->exists(path)) return false;
+  File f = openWrite(_fs, path);
+  if (!f) return false;
+  f.close();
+  return true;
+}
+
+bool OtpFsPadStore::appendPad(const char* name, const char* data, int len) {
+  if (!isValidPadName(name)) return false;
+  char path[64];
+  sprintf(path, "%s/%s.txt", _dir, name);
   File f = openAppend(_fs, path);
   if (!f) return false;
   bool ok = f.write((const uint8_t *)data, len) == (size_t)len;
@@ -55,18 +107,17 @@ bool OtpFsPadStore::appendPad(const uint8_t* pub_key, bool tx, const char* data,
   return ok;
 }
 
-void OtpFsPadStore::removePeer(const uint8_t* pub_key) {
-  const char* suffixes[] = { ".tx.txt", ".rx.txt", ".state", ".state.tmp" };
-  char path[100];
-  for (int i = 0; i < 4; i++) {
-    makePath(path, pub_key, suffixes[i]);
-    if (_fs->exists(path)) _fs->remove(path);
-  }
+void OtpFsPadStore::removePeer(const uint8_t* peer_key) {
+  char path[64];
+  padPath(path, peer_key, true);  if (_fs->exists(path)) _fs->remove(path);
+  padPath(path, peer_key, false); if (_fs->exists(path)) _fs->remove(path);
+  makeStatePath(path, peer_key, ".st");     if (_fs->exists(path)) _fs->remove(path);
+  makeStatePath(path, peer_key, ".st.tmp"); if (_fs->exists(path)) _fs->remove(path);
 }
 
 uint32_t OtpFsPadStore::padLength(const uint8_t* pub_key, bool tx) {
-  char path[96];
-  makePath(path, pub_key, tx ? ".tx.txt" : ".rx.txt");
+  char path[64];
+  padPath(path, pub_key, tx);
   if (!_fs->exists(path)) return 0;
   File f = openRead(_fs, path);
   if (!f) return 0;
@@ -83,8 +134,8 @@ uint32_t OtpFsPadStore::padLength(const uint8_t* pub_key, bool tx) {
 }
 
 bool OtpFsPadStore::readPad(const uint8_t* pub_key, bool tx, uint32_t offset, char* dest, int len) {
-  char path[96];
-  makePath(path, pub_key, tx ? ".tx.txt" : ".rx.txt");
+  char path[64];
+  padPath(path, pub_key, tx);
   File f = openRead(_fs, path);
   if (!f) return false;
   bool ok = f.seek(offset) && f.read((uint8_t *)dest, len) == len;
@@ -103,9 +154,9 @@ static bool readState(FILESYSTEM* fs, const char* path, OtpPeerState& st) {
 }
 
 bool OtpFsPadStore::loadState(const uint8_t* pub_key, OtpPeerState& st) {
-  char path[96], tmp_path[100];
-  makePath(path, pub_key, ".state");
-  sprintf(tmp_path, "%s.tmp", path);
+  char path[64], tmp_path[64];
+  makeStatePath(path, pub_key, ".st");
+  makeStatePath(tmp_path, pub_key, ".st.tmp");
 
   bool have_main = _fs->exists(path), have_tmp = _fs->exists(tmp_path);
   if (!have_main && !have_tmp) return false;   // never used: start of both pads
@@ -124,9 +175,9 @@ bool OtpFsPadStore::loadState(const uint8_t* pub_key, OtpPeerState& st) {
 }
 
 bool OtpFsPadStore::saveState(const uint8_t* pub_key, const OtpPeerState& st) {
-  char path[96], tmp_path[100];
-  makePath(path, pub_key, ".state");
-  sprintf(tmp_path, "%s.tmp", path);
+  char path[64], tmp_path[64];
+  makeStatePath(path, pub_key, ".st");
+  makeStatePath(tmp_path, pub_key, ".st.tmp");
 
   // write a complete copy first, then swap it in, so a power cut never leaves only a partial file
   File f = openWrite(_fs, tmp_path);

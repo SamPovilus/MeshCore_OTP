@@ -93,11 +93,16 @@ worth proposing upstream, as its own small PR after opening an issue.
 
 ### Pads: one per direction per peer
 
-* Files: `/otp/<key>.tx.txt` and `/otp/<key>.rx.txt`, plain base64 text on one line (trailing newline allowed).
-  Alice's TX pad for Bob **is** Bob's RX pad for Alice. `tools/otp/otp_gen.py` writes all four files.
+* Files are named by direction: `/otp/<alice8>to<bob8>.txt` and `/otp/<bob8>to<alice8>.txt`,
+  where `<x8>` is the first 8 hex chars of a public key. Each is plain base64 text on one line
+  (a trailing newline is allowed).
+* Both nodes get the same two files. A node knows its own key, so `<self8>to<peer8>` is its TX
+  pad and `<peer8>to<self8>` its RX pad. `tools/otp/otp_gen.py` writes the pair.
+* Every path fits the 31-char SPIFFS limit, so SD and internal flash use the same names.
+  8 hex chars is 32 bits of key, enough to tell one person's contacts apart.
 * Pads are read in place with `seek()`, so a pad can be as big as the card allows.
 
-### State (`/otp/<key>.state`)
+### State (`/otp/<self8>_<peer8>.st`, local to each node)
 
 * `tx_next`: the next unused TX offset. It is **saved before the packet is sent**. A crash can
   waste pad, but it never reuses it. If saving fails, the send is refused.
@@ -106,7 +111,7 @@ worth proposing upstream, as its own small PR after opening an issue.
   * Overlapping range with different ciphertext: `[otp? PAD REUSE]`.
   * Below the floor: `[otp? replay]`.
   * Out-of-order messages within the history window are accepted.
-* Saves write `.state.tmp` and then rename it. A state file that exists but can't be read makes
+* Saves write `.st.tmp` and then rename it. A state file that exists but can't be read makes
   both pads count as fully used (fail safe), and does **not** reset to 0.
 
 ### Retries
@@ -125,12 +130,10 @@ pad exhausted, replay).
 
 ## 5. Getting pads onto the device
 
-* **SD card (T-Deck / T-Deck Plus, chosen for v1).** Copy `/otp/<64-hex-key>.{tx,rx}.txt` from a
-  PC. FAT handles the full-key filenames. The SD card shares the radio's SPI bus (SD CS = GPIO 39).
-  `OtpFsPadStore(SD, "/otp", 32)`.
-* **Internal flash (boards without SD).** Use the serial command `otp load tx|rx <chars>`, driven
-  by `tools/otp/otp_load.py`. File names use a 6-byte key prefix because SPIFFS paths max out
-  at 31 chars.
+* **SD card (T-Deck / T-Deck Plus, chosen for v1).** Copy the `otp` folder from `otp_gen.py` onto
+  both cards. The SD card shares the radio's SPI bus (SD CS = GPIO 39).
+* **Internal flash (boards without SD).** Use the serial commands `otp new <name>` (refuses if
+  the pad already exists) and `otp load <name> <chars>`, driven by `tools/otp/otp_load.py`.
 * **Why not UF2?** UF2 is drag-and-drop *firmware* flashing for nRF52/RP2040. The ESP32-S3 in
   the T-Deck is flashed with esptool and has no UF2 bootloader. Even on nRF52, a UF2 writes raw
   flash: pads would need their own reserved flash region outside the filesystem (or the UF2 would

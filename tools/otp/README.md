@@ -3,11 +3,24 @@
 * `otp_gen.py`: generates a matched pair of pads for two nodes.
 * `otp_load.py`: loads pads into a node's internal flash over USB serial, for boards without an SD slot.
 
-Both scripts use only the Python standard library (`otp_load.py` also needs `pyserial`). Neither needs a network.
+`otp_gen.py` uses only the Python standard library; `otp_load.py` also needs `pyserial`. Neither needs a network.
+
+## Pad files
+
+Pads are named by direction, using the first 8 hex chars of each public key:
+
+```
+/otp/<alice8>to<bob8>.txt     messages from Alice to Bob
+/otp/<bob8>to<alice8>.txt     messages from Bob to Alice
+```
+
+Both nodes get the **same two files**. Alice's node uses `<alice8>to<bob8>` as its TX pad and
+`<bob8>to<alice8>` as its RX pad; Bob's node does the opposite. Each node also keeps its own
+progress file, `<self8>_<peer8>.st`, which the firmware writes.
 
 ## Example: generating and loading pads on an offline computer
 
-Alice (T-Deck Plus, `aaaa…`) and Bob (T-Deck Plus, `bbbb…`) want OTP between their two nodes.
+Alice (T-Deck Plus, key `a1b2c3d4…`) and Bob (T-Deck Plus, key `b0b0b0b0…`) want OTP between their two nodes.
 
 ### 1. Collect both public keys (online is fine, keys are not secret)
 
@@ -15,12 +28,12 @@ Flash `LilyGo_TDeck_otp_chat` on each node, open the serial terminal (115200 bau
 
 ```
 otp
-   my key:   aaaaaaaa…(64 hex chars)
+   my key:   a1b2c3d4…(64 hex chars)
    select a recipient with 'to' first
 ```
 
-Also let the nodes hear each other's adverts (`advert`) so each has the other as a contact.
-Write the two keys down or put them on a USB stick.
+Only the first 8 chars are needed. Also let the nodes hear each other's adverts (`advert`) so each
+has the other as a contact.
 
 ### 2. Prepare the offline computer
 
@@ -35,35 +48,27 @@ mkdir -p /dev/shm/pads && cd /dev/shm/pads
 ### 3. Generate
 
 ```sh
-python3 otp_gen.py <alice-key> <bob-key> --chars 65536 --out .
+python3 otp_gen.py a1b2c3d4 b0b0b0b0 --chars 65536 --out .
 ```
 
 ```
-node aaaaaaaaaaaaaaaa: copy ./aaaaaaaaaaaaaaaa/otp to the SD card as /otp
-node bbbbbbbbbbbbbbbb: copy ./bbbbbbbbbbbbbbbb/otp to the SD card as /otp
+wrote ./otp/a1b2c3d4tob0b0b0b0.txt and b0b0b0b0toa1b2c3d4.txt
+copy ./otp to BOTH nodes' SD cards as /otp
 ```
 
-You now have:
-
-```
-aaaaaaaaaaaaaaaa/otp/<bob-key>.tx.txt     == bbbbbbbbbbbbbbbb/otp/<alice-key>.rx.txt   (Alice -> Bob)
-aaaaaaaaaaaaaaaa/otp/<bob-key>.rx.txt     == bbbbbbbbbbbbbbbb/otp/<alice-key>.tx.txt   (Bob -> Alice)
-```
-
-65536 chars is about 400 full-length messages each way and uses 128 KB per node.
+65536 chars per direction is about 400 full-length messages each way and uses 128 KB per node.
 
 ### 4a. Load: boards with an SD card (T-Deck / T-Deck Plus)
 
-1. Format a microSD card as FAT32.
-2. Copy `aaaaaaaaaaaaaaaa/otp` to the root of Alice's card, so it ends up as `/otp/<bob-key>.tx.txt`.
-   Do the same for Bob with his folder.
-3. Put the cards in, boot. The terminal prints `OTP: pads on SD card`. Then:
+1. Format a microSD card as FAT32 for each node.
+2. Copy the `otp` folder to the root of **both** cards.
+3. Put the cards in and boot. The terminal prints `OTP: pads on SD card in /otp`. On Alice's node:
 
 ```
 to Bob
 otp
-   TX pad: 65536 chars, 65536 left
-   RX pad: 65536 chars
+   TX pad a1b2c3d4tob0b0b0b0.txt: 65536 chars, 65536 left
+   RX pad b0b0b0b0toa1b2c3d4.txt: 65536 chars
 send HelloBob
 ```
 
@@ -71,16 +76,16 @@ On Bob's side this shows up as `[otp] HelloBob`.
 
 ### 4b. Load: boards without an SD card (internal flash, e.g. Heltec V3)
 
-Flash `Heltec_v3_otp_chat`, plug the node into the **offline** computer and run:
+Flash `Heltec_v3_otp_chat`, plug each node into the **offline** computer in turn and run:
 
 ```sh
 pip install pyserial      # do this before going offline, or use a distro package
-python3 otp_load.py --port /dev/ttyUSB0 --to Bob \
-    --tx aaaaaaaaaaaaaaaa/otp/<bob-key>.tx.txt \
-    --rx aaaaaaaaaaaaaaaa/otp/<bob-key>.rx.txt
+python3 otp_load.py --port /dev/ttyUSB0 ./otp
 ```
 
-Internal flash is small: keep pads to a few KB on nRF52 boards.
+The script reads the node's key, picks the two pads that involve it, and loads them. It refuses
+to touch a pad that already exists on the node. Internal flash is small: keep pads to a few KB on
+nRF52 boards.
 
 ### 5. Destroy the copies
 
@@ -91,9 +96,11 @@ USB stick, `shred` can't be trusted there, so treat that drive as holding the pa
 
 * **Never use a pad twice.** That means:
   * don't copy a pad to more than the two nodes;
-  * don't restore a backup of the SD card or of `/otp/*.state`;
+  * don't restore a backup of the SD card or of `/otp/*.st`;
   * don't re-load a pad after `otp wipe`.
-  The `.state` file next to the pads records how much has been used. Deleting it makes the node
-  start from offset 0 again.
+  The `.st` file records how much of each pad has been used. Deleting it makes the node start
+  from offset 0 again.
 * The SD card holds the unused pad, so treat it like a key. Whoever has it can read future messages.
 * Messages may only use `A-Z a-z 0-9 + /` (no spaces yet).
+* File names carry only 8 hex chars (32 bits) of each key. Two of your contacts sharing the same
+  first 8 chars is very unlikely, but check before generating if you have many contacts.

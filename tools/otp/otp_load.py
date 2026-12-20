@@ -1,39 +1,42 @@
 #!/usr/bin/env python3
-"""Load a pair of pads into a node's internal flash over USB serial (for boards without an SD slot).
+"""Load pads into a node's internal flash over USB serial (for boards without an SD slot).
 
-    otp_load.py --port /dev/ttyUSB0 --to <contact-name-prefix> --tx <file> --rx <file>
+    otp_load.py --port /dev/ttyUSB0 otp_out/otp
 
-The node must run the OTP chat terminal firmware (e.g. env Heltec_v3_otp_chat) and already
-have the peer as a contact. Needs pyserial (pip install pyserial). Works offline.
+Reads the node's public key, then loads every <from8>to<to8>.txt in the folder where one side is
+this node. The node must run the OTP chat terminal firmware (e.g. env Heltec_v3_otp_chat).
+A pad that already exists on the node is never touched; 'otp wipe' it first if you really mean to.
+Needs pyserial (pip install pyserial). Works offline.
 """
 import argparse
+import os
+import re
 import sys
 import time
 
-CHUNK = 400   # the terminal's line buffer is 512 chars, incl. "otp load tx "
+CHUNK = 400   # the terminal's line buffer is 512 chars, incl. "otp load <name> "
 
 
-def read_until(ser, needle, timeout=5.0):
+def read_until(ser, needles, timeout=5.0):
     buf = b""
     end = time.time() + timeout
     while time.time() < end:
         buf += ser.read(ser.in_waiting or 1)
-        if needle in buf:
-            return buf.decode(errors="replace")
-    raise TimeoutError(f"no '{needle.decode()}' from node; got: {buf.decode(errors='replace')[-200:]}")
+        for n in needles:
+            if n in buf:
+                return buf.decode(errors="replace")
+    raise TimeoutError(f"no reply from node; got: {buf.decode(errors='replace')[-200:]}")
 
 
-def command(ser, line, needle):
+def command(ser, line, needles):
     ser.write(line.encode() + b"\r")
-    return read_until(ser, needle)
+    return read_until(ser, needles)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", required=True)
-    ap.add_argument("--to", required=True, help="contact name (or prefix) of the peer")
-    ap.add_argument("--tx", required=True, help="pad file for messages TO the peer (<peer>.tx.txt)")
-    ap.add_argument("--rx", required=True, help="pad file for messages FROM the peer (<peer>.rx.txt)")
+    ap.add_argument("folder", help="folder holding <from8>to<to8>.txt pads (otp_gen.py's DIR/otp)")
     args = ap.parse_args()
 
     try:
@@ -44,24 +47,32 @@ def main():
     with serial.Serial(args.port, 115200, timeout=0.2) as ser:
         time.sleep(2)                    # many boards reset when the port opens
         ser.reset_input_buffer()
-        out = command(ser, f"to {args.to}", b".\n")   # "Recipient X now selected." / "Error: ... not found."
-        if "now selected" not in out:
-            sys.exit(f"could not select contact '{args.to}': {out.strip()}")
-        status = command(ser, "otp", b"RX pad:")
+        out = command(ser, "otp", [b"my key:"])
         time.sleep(0.3)
-        status += ser.read(ser.in_waiting).decode(errors="replace")
-        if "TX pad: 0 chars" not in status or "RX pad: 0 chars" not in status:
-            sys.exit("node already has a pad for this peer; run 'otp wipe' first if you really mean to replace it")
+        out += ser.read(ser.in_waiting).decode(errors="replace")
+        m = re.search(r"my key:\s*([0-9A-Fa-f]{8})", out)
+        if not m:
+            sys.exit(f"could not read the node's key: {out.strip()}")
+        me = m.group(1).lower()
 
-        for direction, path in (("tx", args.tx), ("rx", args.rx)):
-            pad = open(path).read().strip()
+        pads = sorted(f for f in os.listdir(args.folder)
+                      if re.fullmatch(r"[0-9a-f]{8}to[0-9a-f]{8}\.txt", f) and (f[:8] == me) != (f[10:18] == me))
+        if not pads:
+            sys.exit(f"no pads for node {me} in {args.folder}")
+
+        for f in pads:
+            name = f[:-4]
+            reply = command(ser, f"otp new {name}", [b"pad created", b"   ERROR"])
+            if "pad created" not in reply:
+                sys.exit(f"{name}: node refused (pad already exists?). Nothing loaded for it.")
+            pad = open(os.path.join(args.folder, f)).read().strip()
             for i in range(0, len(pad), CHUNK):
-                command(ser, f"otp load {direction} {pad[i:i + CHUNK]}", b"pad now")
-                print(f"\r{direction}: {min(i + CHUNK, len(pad))}/{len(pad)}", end="", flush=True)
-            print()
-        command(ser, "otp", b"RX pad:")
-        time.sleep(0.3)
-        print("done. Check with 'otp' in the terminal; then delete the pad files from this computer.")
+                reply = command(ser, f"otp load {name} {pad[i:i + CHUNK]}", [b"pad now loaded", b"   ERROR"])
+                if "pad now loaded" not in reply:
+                    sys.exit(f"{name}: load failed at char {i}: {reply.strip()[-120:]}")
+                print(f"\r{name}: {min(i + CHUNK, len(pad))}/{len(pad)}", end="", flush=True)
+            print(f"  ({'TX' if name.startswith(me) else 'RX'})")
+        print("done. Delete the pad files from this computer.")
 
 
 if __name__ == "__main__":

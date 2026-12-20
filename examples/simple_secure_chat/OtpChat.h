@@ -15,22 +15,22 @@
 static OtpFsPadStore* otp_store = NULL;
 static OtpCodec* otp_codec = NULL;
 
-static void otpBegin(BaseChatMesh& mesh, FILESYSTEM& internal_fs) {
+static void otpBegin(BaseChatMesh& mesh, FILESYSTEM& internal_fs, const uint8_t* self_pub) {
 #if defined(ESP32) && defined(P_SD_CS)
   #ifdef PIN_TFT_CS
   pinMode(PIN_TFT_CS, OUTPUT); digitalWrite(PIN_TFT_CS, HIGH);   // keep the display off the bus
   #endif
   otp_sd_spi.begin(P_LORA_SCLK, P_LORA_MISO, P_LORA_MOSI, P_SD_CS);
   if (SD.begin(P_SD_CS, otp_sd_spi, 4000000)) {
-    otp_store = new OtpFsPadStore(SD, "/otp", 32);   // FAT: full-key filenames, copy pads from a PC
-    Serial.println("OTP: pads on SD card, /otp/<peer-pubkey-hex>.{tx,rx}.txt");
+    otp_store = new OtpFsPadStore(SD, self_pub);
+    Serial.println("OTP: pads on SD card in /otp");
   } else {
     Serial.println("OTP: no SD card, using internal flash");
   }
 #endif
   if (otp_store == NULL) {
-    otp_store = new OtpFsPadStore(internal_fs, "/otp", 6);
-    Serial.println("OTP: pads in internal flash, load with 'otp load tx|rx <chars>'");
+    otp_store = new OtpFsPadStore(internal_fs, self_pub);
+    Serial.println("OTP: pads in internal flash, load with 'otp load <from8>to<to8> <chars>'");
   }
   otp_store->begin();
   otp_codec = new OtpCodec(*otp_store);
@@ -53,9 +53,49 @@ static void otpPrintKey(const char* label, const uint8_t* key) {
   Serial.println();
 }
 
+static void otpPrintPadName(const uint8_t* from, const uint8_t* to) {
+  for (int i = 0; i < OTP_NAME_KEY_BYTES; i++) Serial.printf("%02x", from[i]);
+  Serial.print("to");
+  for (int i = 0; i < OTP_NAME_KEY_BYTES; i++) Serial.printf("%02x", to[i]);
+  Serial.print(".txt");
+}
+
 // 'args' is the text after "otp"
 static void otpCommand(const char* args, const ContactInfo* recipient, const uint8_t* self_pub) {
   while (*args == ' ') args++;
+  if (memcmp(args, "new ", 4) == 0) {   // otp new <from8>to<to8>
+    const char* name = &args[4];
+    if (!otp_store->isValidPadName(name)) {
+      Serial.println("   ERROR: name must be <from8>to<to8> (lowercase hex), one side this node");
+    } else if (otp_store->createPad(name)) {
+      Serial.printf("   %s pad created\n", name);
+    } else {
+      Serial.println("   ERROR: pad already exists (or write failed); 'otp wipe' it first");
+    }
+    return;
+  }
+  if (memcmp(args, "load ", 5) == 0) {   // otp load <from8>to<to8> <chars>
+    char name[19];
+    const char* data = &args[5];
+    int n = 0;
+    while (*data && *data != ' ' && n < 18) name[n++] = *data++;
+    name[n] = 0;
+    while (*data == ' ') data++;
+    if (!otp_store->isValidPadName(name)) {
+      Serial.println("   ERROR: name must be <from8>to<to8> (lowercase hex), one side this node");
+      return;
+    }
+    int len = strlen(data);
+    for (int i = 0; i < len; i++) {
+      if (otp::alphabetIndex(data[i]) < 0) { Serial.println("   ERROR: pad may only contain base64 chars"); return; }
+    }
+    if (len > 0 && otp_store->appendPad(name, data, len)) {
+      Serial.printf("   %s pad now loaded +%d\n", name, len);
+    } else {
+      Serial.println("   ERROR: write failed");
+    }
+    return;
+  }
   if (recipient == NULL) {
     otpPrintKey("   my key:   ", self_pub);
     Serial.println("   select a recipient with 'to' first");
@@ -67,26 +107,19 @@ static void otpCommand(const char* args, const ContactInfo* recipient, const uin
     otpPrintKey("   my key:   ", self_pub);
     otpPrintKey("   peer key: ", pk);
     uint32_t tx_len = otp_store->padLength(pk, true), rx_len = otp_store->padLength(pk, false);
-    Serial.printf("   TX pad: %lu chars, %lu left\n", (unsigned long)tx_len, (unsigned long)otp_codec->txRemaining(pk));
-    Serial.printf("   RX pad: %lu chars\n", (unsigned long)rx_len);
-  } else if (memcmp(args, "load tx ", 8) == 0 || memcmp(args, "load rx ", 8) == 0) {
-    bool tx = args[5] == 't';
-    const char* data = &args[8];
-    int len = strlen(data);
-    for (int i = 0; i < len; i++) {
-      if (otp::alphabetIndex(data[i]) < 0) { Serial.println("   ERROR: pad may only contain base64 chars"); return; }
-    }
-    if (otp_store->appendPad(pk, tx, data, len)) {
-      Serial.printf("   %s pad now %lu chars\n", tx ? "TX" : "RX", (unsigned long)otp_store->padLength(pk, tx));
-    } else {
-      Serial.println("   ERROR: write failed");
-    }
+    Serial.print("   TX pad ");
+    otpPrintPadName(self_pub, pk);
+    Serial.printf(": %lu chars, %lu left\n", (unsigned long)tx_len, (unsigned long)otp_codec->txRemaining(pk));
+    Serial.print("   RX pad ");
+    otpPrintPadName(pk, self_pub);
+    Serial.printf(": %lu chars\n", (unsigned long)rx_len);
   } else if (strcmp(args, "wipe") == 0) {
     otp_store->removePeer(pk);
     Serial.println("   pads and state for this peer deleted");
   } else {
     Serial.println("   otp                 status for current recipient");
-    Serial.println("   otp load tx|rx <s>  append base64 chars to a pad (internal flash)");
+    Serial.println("   otp new <from8>to<to8>       create an empty pad (fails if it exists)");
+    Serial.println("   otp load <from8>to<to8> <s>  append base64 chars to it (internal flash)");
     Serial.println("   otp wipe            delete pads + state for current recipient");
     Serial.println("   (never re-load a pad that was already used)");
   }

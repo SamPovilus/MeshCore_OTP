@@ -3,35 +3,41 @@
 #include <helpers/IdentityStore.h>   // FILESYSTEM
 #include "OtpPadStore.h"
 
+#define OTP_NAME_KEY_BYTES  4   // keys appear in file names as their first 8 hex chars
+
 /**
  * \brief  OtpPadStore backed by a filesystem: an SD card (fs::SDFS on ESP32) or internal flash.
  *
- * Files, in 'dir' (default "/otp"):
- *   <key>.tx.txt   pad for messages we send to that peer   (base64 alphabet, one line)
- *   <key>.rx.txt   pad for messages that peer sends to us
- *   <key>.state    our progress through both pads (binary, written by the firmware)
+ * Files, in 'dir' (default "/otp"), named by direction so they are identical on both nodes:
+ *   <alice8>to<bob8>.txt   pad for messages from Alice to Bob   (base64 alphabet, one line)
+ *   <bob8>to<alice8>.txt   pad for messages from Bob to Alice
+ *   <self8>_<peer8>.st     this node's progress through both pads (binary, written by the firmware)
  *
- * <key> is the peer's public key in lowercase hex. On FAT (SD cards) use all 32 bytes (64 chars),
- * so pad files can be copied straight from a PC. SPIFFS limits paths to 31 chars, so for internal
- * flash pass key_bytes = 6 (12 hex chars: "/otp/" + 12 + ".state.tmp" = 27).
+ * <x8> is the first 8 hex chars (lowercase) of a public key. On Alice's node <alice8>to<bob8> is
+ * the TX pad and <bob8>to<alice8> the RX pad; on Bob's node it's the other way round.
+ * "/otp/" + 18 + ".st.tmp" = 30 chars, within the 31-char SPIFFS path limit.
  */
 class OtpFsPadStore : public OtpPadStore {
   FILESYSTEM* _fs;
   const char* _dir;
-  uint8_t _key_bytes;
+  uint8_t _self_key[OTP_NAME_KEY_BYTES];
 
-  void makePath(char* dest, const uint8_t* pub_key, const char* suffix);
+  void makePadPath(char* dest, const uint8_t* from_key, const uint8_t* to_key);
+  void makeStatePath(char* dest, const uint8_t* peer_key, const char* suffix);
+  void padPath(char* dest, const uint8_t* peer_key, bool tx);
 
 public:
-  OtpFsPadStore(FILESYSTEM& fs, const char* dir = "/otp", uint8_t key_bytes = 32)
-    : _fs(&fs), _dir(dir), _key_bytes(key_bytes > 32 ? 32 : key_bytes) { }
+  OtpFsPadStore(FILESYSTEM& fs, const uint8_t* self_pub_key, const char* dir = "/otp");
 
   void begin();
 
-  // helpers for loading pads over a serial console (boards without an SD card)
-  bool appendPad(const uint8_t* pub_key, bool tx, const char* data, int len);
+  // helpers for loading pads over a serial console (boards without an SD card).
+  // 'name' is "<from8>to<to8>" (lowercase hex); exactly one side must be this node.
+  bool isValidPadName(const char* name) const;
+  bool createPad(const char* name);   // false if it already exists (never extend a used pad)
+  bool appendPad(const char* name, const char* data, int len);
   // delete both pads and the state for a peer
-  void removePeer(const uint8_t* pub_key);
+  void removePeer(const uint8_t* peer_key);
 
   uint32_t padLength(const uint8_t* pub_key, bool tx) override;
   bool readPad(const uint8_t* pub_key, bool tx, uint32_t offset, char* dest, int len) override;
