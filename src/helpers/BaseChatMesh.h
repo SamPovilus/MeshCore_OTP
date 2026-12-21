@@ -73,6 +73,7 @@ class BaseChatMesh : public mesh::Mesh {
 #endif
   mesh::Packet* _pendingLoopback;
   TextMessageCodec* _text_codec;
+  bool _codec_rejected;
   uint8_t temp_buf[MAX_TRANS_UNIT];
   ConnectionInfo connections[MAX_CONNECTIONS];
 
@@ -92,6 +93,7 @@ protected:
     txt_send_timeout = 0;
     _pendingLoopback = NULL;
     _text_codec = NULL;
+    _codec_rejected = false;
     memset(connections, 0, sizeof(connections));
   }
 
@@ -186,6 +188,7 @@ public:
   int findChannelIdx(const mesh::GroupChannel& ch);
 
   void setTextCodec(TextMessageCodec* codec) { _text_codec = codec; }
+  bool lastSendRejectedByCodec() const { return _codec_rejected; }   // why sendMessage() failed
 
   virtual void savePrefs() { }
   virtual void enterCLIRescue() { }

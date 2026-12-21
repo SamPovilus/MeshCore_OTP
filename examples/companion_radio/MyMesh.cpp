@@ -1144,7 +1144,8 @@ void MyMesh::handleCmdFrame(size_t len) {
       }
       // TODO: add expected ACK to table
       if (result == MSG_SEND_FAILED) {
-        writeErrFrame(ERR_CODE_TABLE_FULL);
+        // a text codec (e.g. one-time pad) refusing the text is not a full table
+        writeErrFrame((txt_type == TXT_TYPE_PLAIN && lastSendRejectedByCodec()) ? ERR_CODE_ILLEGAL_ARG : ERR_CODE_TABLE_FULL);
       } else {
         if (expected_ack) {
           expected_ack_table[next_ack_idx].msg_sent = _ms->getMillis(); // add to circular table
