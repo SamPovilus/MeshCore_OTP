@@ -116,6 +116,10 @@ StdRNG fast_rng;
 SimpleMeshTables tables;
 MyMesh the_mesh(radio_driver, fast_rng, rtc_clock, tables, store);
 
+#ifdef WITH_OTP
+  #include <helpers/otp/OtpSetup.h>
+#endif
+
 /* END GLOBAL OBJECTS */
 
 void halt() {
@@ -187,6 +191,14 @@ void setup() {
   the_mesh.begin();
 #else
   #error "need to define filesystem"
+#endif
+
+#ifdef WITH_OTP
+  #ifdef ENABLE_USB_INTERFACE
+  otpSetup(the_mesh, *store.getPrimaryFS(), the_mesh.self_id.pub_key, NULL);   // USB carries frames
+  #else
+  otpSetup(the_mesh, *store.getPrimaryFS(), the_mesh.self_id.pub_key, &Serial);
+  #endif
 #endif
 
 #ifdef BLE_PIN_CODE // 123456 by default

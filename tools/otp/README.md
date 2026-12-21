@@ -104,3 +104,15 @@ USB stick, `shred` can't be trusted there, so treat that drive as holding the pa
 * Messages may only use `A-Z a-z 0-9 + /` (no spaces yet).
 * File names carry only 8 hex chars (32 bits) of each key. Two of your contacts sharing the same
   first 8 chars is very unlikely, but check before generating if you have many contacts.
+
+## Phone app / on-screen firmware (companion)
+
+The companion builds `LilyGo_TDeck_otp_companion_ble` and `heltec_v4_otp_companion_ble` (and `_usb`
+variants) run the normal MeshCore companion firmware with the same OTP hook. Messages to a contact
+that has pads are encrypted; incoming OTP messages reach the app and the screen as `[otp] text`.
+
+- Load pads first: SD card for the T-Deck, or `otp_load.py` while the board runs the `*_otp_chat`
+  build (the pads and their state stay in internal flash when you flash the companion build).
+- Messages to an OTP contact may only use `A-Z a-z 0-9 + /`. Anything else (spaces too) is refused,
+  never sent in the clear; the app just shows the send as failed.
+- Both nodes must have each other as contacts (adverts, or add them in the app).
