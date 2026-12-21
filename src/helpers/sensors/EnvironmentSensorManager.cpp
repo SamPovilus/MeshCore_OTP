@@ -170,7 +170,12 @@ static RAK12035_SoilMoisture RAK12035;
 static void scanI2CBus(TwoWire* wire, bool found[128]) {
   for (uint8_t addr = 0x08; addr < 0x78; addr++) {
     wire->beginTransmission(addr);
-    found[addr] = (wire->endTransmission() == 0);
+    uint8_t err = wire->endTransmission();
+    found[addr] = (err == 0);
+    if (err == 5) {   // timeout: the bus is stuck (or not wired), so no address can answer
+      MESH_DEBUG_PRINTLN("I2C scan: bus timeout at %02X, skipping the rest", addr);
+      break;
+    }
   }
 }
 
